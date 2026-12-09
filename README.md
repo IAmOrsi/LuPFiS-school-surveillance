@@ -11,6 +11,9 @@ This contains the rendered html files explaining all steps of statistical analys
 This holds data for collected from PCR analyses and is required for all analyses conducted with Pathogen abundance.
 Code using this data source is stored in Analysis Reports and Analyses_Sample_CO2_Figure2DEFG_Fig5.R 
 
+## Fig2C_SeqData
+This folder holds the data and the code for generating Fig 2C showing sequencing results
+
 ## Fig2_DEFG_CO2
 This folder holds data collected from CO2 measruing device and is required for all analyses conducted with CO2 levels
 Code for calculating CO2 metrics and analyses is stored Analysis Reports
