@@ -1,0 +1,272 @@
+---
+title: "Lupfis Sequencing Analysis"
+output:
+    html_document: 
+      code_folding: hide
+      toc: true
+      toc_float: true
+      toc_depth: 3
+      theme: flatly
+      fig_width: 5
+      fig_height: 5
+      fig_caption: true
+      self_contained: true
+---
+
+<style type="text/css">
+.main-container {
+  max-width: 80% !important;
+  margin: auto;
+}
+</style>
+
+# Setup
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = F, cache = T)
+```
+
+```{r libs and functions}
+library(tidyverse)
+library(patchwork)
+library(ape)
+library(ggtree)
+library(data.tree)
+
+conflicted::conflict_prefer("mutate", "dplyr")
+conflicted::conflict_prefer("select", "dplyr")
+conflicted::conflict_prefer("distinct", "dplyr")
+conflicted::conflict_prefer("rename", "dplyr")
+conflicted::conflict_prefer("filter", "dplyr")
+```
+
+- Read in data
+```{r Data in}
+# Load stats file
+all <- read.delim("csaf_all_vasdaq_results_with_anon_meta.tsv", sep = "\t")
+
+n_samples_per_group <- data.frame(
+  sample_type = c("air", "swab", "tissue"),
+  n_samples = c(26, 26, 23)
+)
+```
+
+# Bubble plot   
+- The bubble sizes show the mean TPM of a viral species across all samples within the sample type (including zero values for non-detections).    
+- The color indicates the percentage of total samples (within the sample type) with a detection event (including zero values for non-detections).    
+- The bar plot on the right side shows the raw values of number of samples per sample type that detected the species.  
+- The top bar plot shows the overall number of samples for that sample type.  
+- The dendrogram links species to taxonomy (no genetic distances just pure taxonomy paths).  
+- Dashed lines just add emphasis to species detected across multiple sample types.  
+
+```{r bubble plot create}
+pal <- c(
+  "air" = "grey50", 
+  "swab" = "#FF6F68", 
+  "tissue" = "#FFBF65"
+  )
+
+# Dendrogram data for taxonomy [TREE DATA] ----
+taxonomy <- all %>% 
+  distinct(species, .keep_all = T) %>% 
+  dplyr::select(phylum, class, order, family, genus, species)
+
+taxonomy$pathString <- paste(
+  "Root", 
+  taxonomy$phylum, 
+  taxonomy$class, 
+  taxonomy$order, 
+  taxonomy$family, 
+  taxonomy$genus, 
+  taxonomy$species, 
+  sep = "/"
+  )
+
+tax_tree <- as.Node(taxonomy)
+phylo_tree <- as.phylo.Node(tax_tree)
+phylo_tree$tip.label <- str_replace_all(phylo_tree$tip.label, "_", " ")
+
+# Plot dendrogram
+t <- ggtree(phylo_tree, layout = "rectangular") +
+  theme_void() 
+
+# Set y axis order
+species_order <- factor(ggtree::get_taxa_name(t), levels = rev(ggtree::get_taxa_name(t)))
+
+
+# Number of strains detected per sample type [TOP BARPLOT DATA] ----
+n_species_per_sample_type <- all %>% 
+  group_by(sample_type) %>% 
+  distinct(species, .keep_all = T) %>%
+  summarize(n_species = n()) 
+
+
+# Number samples detecting each species [SIDE BARPLOT DATA] ----
+n_samples_with_sp <- all %>% 
+  group_by(sample_type, species) %>% 
+  distinct(anon_id, .keep_all = T) %>% 
+  summarize(n_samples = n()) %>%
+  ungroup() %>%
+  mutate(
+    species = fct_relevel(species, levels(species_order)),
+    sample_type = fct_relevel(sample_type, c("tissue", "swab", "air"))
+  )
+
+
+# Bubble plot data setup [MAIN BUBBLE PLOT DATA] ----
+bub <- all %>%
+  dplyr::select(anon_id, species, sample_type, salmon_TPM) %>%
+  left_join(n_samples_per_group) %>%
+  group_by(anon_id, sample_type, species) %>%
+  distinct(species, .keep_all = T) %>%
+  ungroup() %>%
+  group_by(sample_type, species) %>%
+  reframe(
+    n_samples_with_sp = n(),
+    percent_total_samples = n_samples_with_sp / n_samples * 100,
+    mean_tpm = sum(salmon_TPM) / n_samples # includes here also the non-detection values
+  ) %>%
+  group_by(sample_type) %>%
+  distinct(species, .keep_all = T) %>%
+  ungroup() %>%
+  mutate(species = fct_relevel(species, levels(species_order)))
+
+
+## Get dataframe for geom_segment plotting
+bub_segment <- bub %>%
+  group_by(species) %>%                       
+  dplyr::filter(n() > 1) %>%                         
+  summarise(
+    xstart = min(as.numeric(factor(sample_type, levels = unique(bub$sample_type)))),
+    xend   = max(as.numeric(factor(sample_type, levels = unique(bub$sample_type)))),
+    species = dplyr::first(species)
+  ) %>%
+  mutate(species = fct_relevel(species, levels(species_order)))
+
+
+# Genome coverage [PANEL A TOP PLOT] ----
+s <- ggplot(all, aes(x = sample_type, y = per_cov_1x)) +
+  theme_bw() +
+  see::geom_violindot(
+    binwidth = 2, 
+    scale = "count",
+    alpha = 0.6, 
+    show.legend = F, 
+    dots_size = 1,
+    position_dots = ggplot2::position_nudge(x = -0.05, y = 0),
+    aes(fill = sample_type),
+    color = "white"
+    ) +
+  geom_boxplot(aes(fill = sample_type), width = 0.075, alpha = 1, outliers = F, show.legend = F) +
+  scale_fill_manual(values= pal ) +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0,100,10)) +
+  labs(
+    x = "",
+    y = "% genome covered [1x]"
+  )  +
+  theme(
+    axis.text.x = element_blank(),
+    axis.text.y = element_text(size = 13),
+    axis.title.y = element_text(size = 13)
+    )
+
+# Bubble plot [BUBBLE PLOT PLOTTING] ----
+b <- ggplot(bub, aes(x = sample_type, y = species)) +
+  scale_x_discrete() +
+  geom_segment(
+    inherit.aes = F,
+    data = bub_segment,
+    aes(x = xstart, xend = xend, y = species, yend = species),
+    color = "grey50",
+    linewidth = 0.5,
+    linetype = "dashed"
+  ) +
+  geom_point(
+    aes(color = percent_total_samples), 
+    size = 1, 
+    alpha = 0.8
+    ) +
+  geom_point(
+    aes(size = mean_tpm, color = percent_total_samples),
+    alpha = 0.7
+    ) +
+  scale_size_continuous(range = c(4, 16)) +  
+  scale_color_viridis_c(option = "rocket", end = 0.9) + 
+  labs(
+    x = "Sample type",
+    y = "",
+    size = "Mean CPM",
+    color = "% samples"
+  ) +
+  theme_bw() +
+  theme(
+    legend.position = "bottom",
+    plot.margin = margin(0, 0, 0, 0, "pt"),
+    axis.text.x = element_text(size = 13),
+    axis.text.y = element_text(size = 13)
+  ) +
+  scale_y_discrete(limits = levels(species_order)) +
+  guides(size = guide_legend(ncol=3))
+
+# Blank plot for proportions
+blank <- ggplot() + geom_blank() + theme_void() + theme(plot.margin = margin(0, 0, 0, 0, "pt"))
+
+# Top barplot [TOP BAR PLOTTING] ----
+n <- ggplot(n_species_per_sample_type, aes(x = sample_type, y = n_species, fill = sample_type)) + 
+  theme_void() +
+  geom_bar(stat = "identity", width = 0.5) + 
+  geom_text(aes(label = n_species), y = -Inf, vjust = -1, color = "black", size = 3.5) +
+  scale_fill_manual(values = pal) +
+  labs(
+    x = "", 
+    fill = "Sample type"
+  ) +
+  theme(plot.margin = margin(0, 0, 0, 0, "pt"))
+
+# Side barplot [SIDE BARPLOT PLOTTING] ----
+n2 <- ggplot(n_samples_with_sp, aes(x = n_samples, y = species, fill = sample_type)) +
+  geom_bar(
+    stat = "identity",  
+    width = 0.7, 
+    position = "stack"
+    ) +
+  geom_text(
+    aes(label = n_samples), 
+    color = "black", 
+    size = 3.5, 
+    position = position_stack(vjust = 0.5)
+    ) +
+  theme_void() +
+  theme(
+    plot.margin = margin(0, 0, 0, 0, "pt"),
+    legend.position = "none"
+    ) +
+  scale_fill_manual(values = pal) +
+  labs(y = "") 
+```
+
+```{r plot bubble plot, fig.height=12, fig.width=9, cache=T}
+n2 <- n2 + guides(fill = "none")
+s <- s + guides(fill = "none", color = "none")
+
+# Bubble with bar
+p0 <- (free(s, type = "label") / n / b) + plot_layout(heights = c(3, 1, 8), axis_titles = "collect") 
+
+# Dendro with blank spacer
+p1 <- (blank / blank / t) + plot_layout(heights = c(3, 1.35, 8))
+
+# Side barplot
+p2 <- (blank / blank / n2) + plot_layout(heights = c(3, 1.35, 8))
+
+# dendro with bubble
+final <- (p1 | p0 | p2) + 
+  plot_layout(widths = c(1, 3, 1.5), guides = "collect") + 
+  plot_annotation(title = "Hybrid-Capture Sequencing Results") & 
+  theme(
+    legend.position = 'bottom',
+    legend.title.position = "top",
+    legend.title = element_text(hjust = 0.5, size = 15),
+    legend.text = element_text(size = 12)
+  )
+
+final + ggview::canvas(height = 12, width = 10)
+```
