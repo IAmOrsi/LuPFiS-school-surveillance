@@ -1,0 +1,430 @@
+---
+title: "CSAF - LUPFIS - CSAF_0048"
+author: "Anna Schedl"
+date: "2024-02-16"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+## Goal
+
+Check extracts from "LuPFiS" school samples with dPCR Microbial DNA Detection Assays
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(yaml)
+library(tidyjson)
+library(stringr) 
+library(jsonlite)
+library(tidyverse)
+library(scico)
+library(DT)
+library(lubridate)
+
+proj.dir = ("~/winshare/Projects/P_2022_CSAF_cs_airfilter_AS/Experiments")
+raw_data.dir = ("~/shared_data_BACKUP/experimental_data/CSAF_CitizenScienceAirFilter/raw_data")
+
+config <- yaml.load_file(paste0(raw_data.dir, "/config.yml"))
+config.general <- config[[1]]
+config[[1]] <- NULL
+config <- as.data.frame(do.call(rbind, config))
+```
+
+## Database Sample Overview
+
+Overview of current uploaded metadata from web-portal.
+Last update on: `r lubridate::ymd_hms(file.info(paste0(raw_data.dir, "/db.json"))$ctime)`
+
+```{r read-metadata_db, echo=FALSE, warning=FALSE}
+db_meta <- jsonlite::fromJSON(paste0(raw_data.dir, "/db.json"))$`_default` %>% spread_all() %>% as_tibble()
+
+last.update <- lubridate::ymd_hms(file.info(paste0(raw_data.dir, "/db.json"))$ctime)
+
+#remove training data
+db_meta <- db_meta %>% filter(!sample_id %in% config.general$training_samples) %>% select(-c("document.id"))
+
+db_meta.comb <- merge(db_meta, config, by = "school", all.x = TRUE)
+
+df.list <- list()
+schools <- db_meta.comb$school %>% unique()
+
+# create sample abbrevations & add to metadata
+for (i in 1:length(schools)){
+  dat <- db_meta.comb %>% 
+    select(school, date, abbreviation, sample_id) %>% 
+      filter(school==schools[i]) %>% arrange(date) %>%
+    mutate(date.order = seq.int(nrow(filter(db_meta.comb, school==schools[i]))),
+      sample_name = paste(abbreviation,"A", date.order, sep=""), 
+      abbreviation=paste0(abbreviation)) %>%
+    select("sample_id", "sample_name", "abbreviation", "date.order")
+    
+    df.list[[i]] <- dat
+    rm(dat)
+}
+
+db_meta <- merge(db_meta, do.call(rbind, df.list), by="sample_id", all.x=TRUE)
+
+rm(db_meta.comb, df.list, i)
+
+datatable(select(db_meta, -c("image_filename","abbreviation", "date.order")) %>% arrange(date))
+```
+
+```{r  create-sample.data, echo=FALSE, warning=FALSE}
+# 1. create empty sample.data with all expected samples
+# 2. fill with available metadata
+
+sample.data <- data.frame(unique(db_meta$school), unique(db_meta$abbreviation)) %>% cross_join(unique(db_meta$date.order), copy=TRUE) %>% 
+  rename(school = unique.db_meta.school., 
+         abbreviation = unique.db_meta.abbreviation.,
+         date.order = y) %>% 
+  full_join(select(db_meta, school, date.order, date), by=c("school", "date.order")) %>% filter(!is.na(date)) %>%
+  cross_join(config.general$sample_types, copy = TRUE) %>%
+  rename(sample.type = y) %>% mutate(sample.name = paste0(abbreviation, sample.type, date.order))
+```
+
+
+## Experiment list
+
+Names of currently available experiments in project folder:
+
+```{r experiment-list}
+experiments.folder <- list.files(path=proj.dir, pattern="schoolSample-", full.names = TRUE)
+list.files(path=proj.dir, pattern="schoolSample-")
+```
+
+
+### Overview dPCR data
+
+
+```{r read_dPCR-data, warning=FALSE, echo = FALSE, fig.dim=5}
+# find all dPCR result for this project & create datafile
+pcr.files <- NULL
+
+for (folder in experiments.folder){
+  pcr.files <- c(pcr.files, list.files(path=folder, pattern="Panel.*\\.csv$", full.names = TRUE))
+}
+rm(folder)
+
+# read raw data
+pcr.data <- do.call(rbind, lapply(pcr.files,  read.csv, skip = 1)) %>% 
+  rename(Target.Name = Target..Name., Conc.dPCR.reaction = Conc.......dPCR.reaction., 
+         CI.95.dPCR.reaction = CI..95....dPCR.reaction., Conc.cp.µl.undiluted.sample = Conc...cp.µL...undiluted.sample., 
+         Partitions.Valid = Partitions..Valid., Partitions.Positive = Partitions..Positive., 
+         Template.volume.µl = Template.volume..µl.)
+
+# add all possible targets to sample.data
+sample.data.mod <- cross_join(sample.data, list("Target.Name" = unique(pcr.data$Target.Name)), copy = TRUE)
+
+# clean-up
+pcr.data.mod <- pcr.data %>% 
+  select(Sample.NTC.Control, Target.Name, Conc.cp.µl.undiluted.sample, Partitions.Positive) %>%
+  filter(!Sample.NTC.Control == "PC") %>% 
+  filter(!str_detect(Sample.NTC.Control, "^NTC"))  %>%
+  
+  #separate sample_names into duplicates, school abbr., sample_types and date.order
+  separate_wider_delim(Sample.NTC.Control, delim = "_", names = c("sample.name", "dublicate")) %>%
+  
+  #merge with metadata to combine sample.name with sample date
+  full_join(sample.data.mod, by= c("sample.name", "Target.Name")) %>%
+  
+  mutate_at(c("Conc.cp.µl.undiluted.sample"), as.numeric) %>%
+  
+  # group duplicates together
+  group_by(sample.name, Target.Name, date, abbreviation, sample.type, date.order) %>%
+  
+  summarise(Conc.cp.µl.undiluted.sample.mean = mean(Conc.cp.µl.undiluted.sample, na.rm = TRUE), 
+            Partitions.Positive.mean = mean(Partitions.Positive, na.rm = TRUE),
+            .groups = 'drop') %>% 
+  
+  rename(school = abbreviation) %>%
+  mutate(date.order.mod = ifelse(.$school %in% c("H", "R", "W"), date.order +8, date.order),
+         calendar_week = isoweek(date)) %>%
+  arrange(date.order, school, sample.type, Target.Name)
+
+#rm(sample.data.mod)
+datatable(select(pcr.data.mod, -c("date.order")) %>% 
+            filter(!is.na(Partitions.Positive.mean)) %>%
+            mutate(sample.type = case_when(
+              sample.type == "A" ~ "Air filter",
+              sample.type == "S" ~ "Swab",
+              sample.type == "T" ~ "Tissue"
+            ))
+          )
+```
+
+
+### dPCR Overview - Heatmap{.tabset}
+
+```{r min-pos-particions}
+# minimal number of particions needed to be considerd positive signal
+particion.positive.min = 1
+```
+
+```{r heatmap function_def, warning = FALSE, echo = FALSE}
+pcr_heatmap <- function (phase_schools) {
+  filter(pcr.data.mod, school %in% phase_schools) %>%
+  group_by(date.order) %>% 
+  mutate(date.label = paste(unique(date), collapse = "\n"), 
+         date.label=fct_reorder(date.label, as.numeric(date.order))) %>%
+  
+  ggplot(aes(x=sample.type, y=Target.Name)) +
+  geom_point(color=NA) +
+  geom_point(data= . %>% filter(!is.na(Conc.cp.µl.undiluted.sample.mean)) %>%
+               mutate(Conc.cp.µl.undiluted.sample.mean = ifelse(Partitions.Positive.mean > particion.positive.min , 
+                                                                Conc.cp.µl.undiluted.sample.mean, NA)),
+             aes(color=Conc.cp.µl.undiluted.sample.mean, 
+                 shape=Partitions.Positive.mean > particion.positive.min ),
+             size = 3) +
+  scale_shape_manual(values=c("TRUE"= 16, "FALSE"= 4)) +
+  scale_color_scico(palette="lipari", direction=1, begin=0, end=0.7) +
+  scale_x_discrete(position="top") +
+  facet_grid(school~date.label, switch="x") +
+  labs(
+    x = "Sample Type",
+    y = "Target Name",
+    shape= "Target Detected",
+    color = "Conc. cp/µl"
+  ) +
+  theme_minimal() +
+  theme(
+    legend.position = "bottom",
+    panel.background = element_rect(color="black"),
+    panel.spacing.x = unit(0, "cm"),
+    panel.grid.major.x = element_blank()
+  )
+}
+
+```
+#### Phase 1
+
+```{r phase1_heatmap, warning = FALSE, echo = FALSE,  fig.height = 8}
+pcr_heatmap(c("G", "M", "K"))
+```
+
+#### Phase 2
+
+```{r phase2_heatmap, warning = FALSE, echo = FALSE, fig.height = 8}
+pcr_heatmap(c("H", "R", "W"))
+```
+
+###
+
+Check if dublicates are comparable 
+
+```{r echo=FALSE, warning=FALSE}
+# #d <- pcr.data %>% 
+# #  select(Sample.NTC.Control, Target.Name, Conc.cp.µl.undiluted.sample, Partitions.Positive) %>%
+# #  filter(!Sample.NTC.Control %in% c("PC", "NTC_H2O", "NTC_extr", "NTC_extr_45", "NTC_extr_54", "NTC_extr_43", "NTC_extr_65", "NTC_extr_49")) %>%
+# #  
+#   #separate sample_names into duplicates, school abbr., sample_types and date.order
+#   separate_wider_delim(Sample.NTC.Control, delim = "_", names = c("sample.name", "dublicate")) %>%
+#   
+#   group_by(sample.name, dublicate, Target.Name) %>%
+#   summarise(Conc.cp.µl.undiluted.sample = Conc.cp.µl.undiluted.sample,  .groups = 'drop') %>% 
+#   
+#   group_split(dublicate)
+# 
+# 
+# full_join(select(d[[1]], -c("dublicate")), select(d[[2]], -c("dublicate")), by=c("sample.name", "Target.Name")) %>% 
+#   ggplot(aes(x=Conc.cp.µl.undiluted.sample.x, y=Conc.cp.µl.undiluted.sample.y)) +
+#   geom_point() +
+#   geom_smooth(method="lm", formula= y~x) + 
+#   scale_x_continuous(trans=scales::pseudo_log_trans(base = 10)) +
+#   scale_y_continuous(trans=scales::pseudo_log_trans(base = 10))
+# 
+# rm(d)
+```
+
+## CO2 measurements
+
+Due to problem with date/timer, dates need to be adjusted
+
+```{r co2-measurement, warning=FALSE}
+# read out CO2 data
+# replace wrongly recorded dates
+
+col_names <- c("date_time", "CO2.ppm.", "Temp.C.", "RH...", "school", "time", "Position", "D_M_YYYY", "TIME.HH.mm.ss.")
+
+co2.dt.school <- NULL
+co2.dt.school <- data.frame(matrix(nrow=0, ncol= length(col_names)))
+colnames(co2.dt.school) <- col_names
+
+
+# change dates of CO2 in phase 1 schools due to incorrect date calibration.
+schools.dates.mod = c("G", "K", "M")
+
+for (ab in config$abbreviation){
+  
+  if (length(list.files(raw_data.dir, pattern=paste0("CO2-school",ab,".*\\.csv$"))) == 0){
+    next
+  }
+  
+  co2.dt.school <- rbind(co2.dt.school, 
+                 
+  do.call(rbind, lapply(list.files(raw_data.dir, pattern=paste0("CO2-school",ab,".*\\.csv$"), full.names = TRUE),  read.csv, as.is=T)) %>%
+    filter(Position != "Position") %>%
+    mutate(school = ab,
+           D_M_YYYY = dmy(D_M_YYYY),
+           D_M_YYYY = case_when(D_M_YYYY == "2016-01-01" & school %in% schools.dates.mod ~ "2024-02-20",
+                                D_M_YYYY == "2016-01-02" & school %in% schools.dates.mod ~ "2024-02-21",
+                                D_M_YYYY == "2016-01-03" & school %in% schools.dates.mod ~ "2024-02-22",
+                                D_M_YYYY == "2016-01-04" & school %in% schools.dates.mod ~ "2024-02-23",
+                                D_M_YYYY == "2016-01-05" & school %in% schools.dates.mod ~ "2024-02-24",
+                                D_M_YYYY == "2016-01-06" & school %in% schools.dates.mod ~ "2024-02-25",
+                                D_M_YYYY == "2016-01-07" & school %in% schools.dates.mod ~ "2024-02-26",
+                                D_M_YYYY == "2016-01-08" & school %in% schools.dates.mod ~ "2024-02-27",
+                                D_M_YYYY == "2016-01-09" & school %in% schools.dates.mod ~ "2024-02-28",
+                                D_M_YYYY == "2016-01-10" & school %in% schools.dates.mod ~ "2024-02-29",
+                                D_M_YYYY == "2016-01-11" & school %in% schools.dates.mod ~ "2024-03-01",
+                                D_M_YYYY == "2016-01-12" & school %in% schools.dates.mod ~ "2024-03-02",
+                                D_M_YYYY == "2016-01-13" & school %in% schools.dates.mod ~ "2024-03-03",
+                                D_M_YYYY == "2016-01-14" & school %in% schools.dates.mod ~ "2024-03-04",
+                                D_M_YYYY == "2016-01-15" & school %in% schools.dates.mod ~ "2024-03-05",
+                                D_M_YYYY == "2016-01-16" & school %in% schools.dates.mod ~ "2024-03-06",
+                                D_M_YYYY == "2016-01-17" & school %in% schools.dates.mod ~ "2024-03-07",
+                                D_M_YYYY == "2016-01-18" & school %in% schools.dates.mod ~ "2024-03-08",
+                                D_M_YYYY == "2016-01-19" & school %in% schools.dates.mod ~ "2024-03-09",
+                                D_M_YYYY == "2016-01-20" & school %in% schools.dates.mod ~ "2024-03-10",
+                                D_M_YYYY == "2016-01-21" & school %in% schools.dates.mod ~ "2024-03-11",
+                                D_M_YYYY == "2016-01-22" & school %in% schools.dates.mod ~ "2024-03-12",
+                                D_M_YYYY == "2016-01-23" & school %in% schools.dates.mod ~ "2024-03-13",
+                                D_M_YYYY == "2016-01-24" & school %in% schools.dates.mod ~ "2024-03-14",
+                                D_M_YYYY == "2016-01-25" & school %in% schools.dates.mod ~ "2024-03-15",
+                                D_M_YYYY == "2016-01-26" & school %in% schools.dates.mod ~ "2024-03-16",
+                                D_M_YYYY == "2016-01-27" & school %in% schools.dates.mod ~ "2024-03-17",
+                                D_M_YYYY == "2016-01-28" & school %in% schools.dates.mod ~ "2024-03-18",
+                                D_M_YYYY == "2016-01-29" & school %in% schools.dates.mod ~ "2024-03-19",
+                                D_M_YYYY == "2016-01-30" & school %in% schools.dates.mod ~ "2024-03-20",
+                                D_M_YYYY == "2016-01-31" & school %in% schools.dates.mod ~ "2024-03-21",
+                                TRUE ~ as.character(D_M_YYYY)
+                                ),
+           D_M_YYYY = ymd(D_M_YYYY),
+           date_time = ymd_hms(paste(D_M_YYYY, TIME.HH.mm.ss., sep=" ")),
+           time=ifelse(hour(date_time) >= 8 & hour(date_time) <= 17, "day", "night")
+           )
+  )
+}
+
+co2.dt.school <- co2.dt.school %>% 
+  filter(D_M_YYYY != "2016-01-01") %>%
+  filter(D_M_YYYY != "2016-01-30") %>%
+  select(-c("Position")) %>% 
+  filter(CO2.ppm. > 0)
+
+co2.dt.school %>% 
+  mutate(date_time = floor_date(date_time, unit = "5 minutes")) %>% 
+  group_by(school, date_time) %>% 
+  summarise(CO2.ppm.mean = round(mean(CO2.ppm.), digits = 2),
+            Temp.C.mean = round(mean(Temp.C.), digits = 2), 
+            RH.mean = round(mean(RH...), digits = 2), .groups = "drop") %>%
+  ungroup() %>%
+  ggplot(aes(x=date_time, y=CO2.ppm.mean, color = school, group = school)) +
+  geom_line()
+```
+
+```{r}
+# get 36h before upload time
+
+get_duration_above_threshold <- function(dataframe, treshold){
+  
+  # Detect when ppm crosses threshold
+    d.threshold <- dataframe %>%
+      arrange(date_time) %>%
+      # detect changes
+      mutate(above_threshold = CO2.ppm. > treshold,
+             Change = c(0, diff(above_threshold)),
+             Change = ifelse(row_number() == 1 & above_threshold, 1, Change)  # Fix first row if needed
+             )
+    
+    # Identify "Start" (crossing above) and "End" (crossing below)
+    start_times <- d.threshold %>% filter(Change == 1) %>% select(Start = date_time)
+    end_times <- d.threshold %>% filter(Change == -1) %>% select(End = date_time)
+    
+    # Ensure the number of starts matches ends (ignore unclosed peaks)
+    num_peaks <- min(nrow(start_times), nrow(end_times))
+    if (num_peaks == 0){return(0)}
+    
+    start_times <- start_times[1:num_peaks, , drop = FALSE]
+    end_times <- end_times[1:num_peaks, , drop = FALSE]
+    
+    
+    # Combine start and end times into a single dataframe
+    event_pairs <- cbind(start_times, end_times) %>%
+      mutate(Duration = difftime(End, Start, units = "mins"))
+    
+    # Calculate total duration in minutes
+    return(sum(as.numeric(event_pairs$Duration, units = "mins")))
+}
+
+co2.ppm.threshold.high <- 1400
+co2.ppm.threshold.middle <- 1000
+
+timeslots = c("day", "night", "overall")
+
+co2.36h.summary <- data.frame(
+  school = character(),
+  start_timestamp = as.POSIXct(character()),
+  end_timestamp = as.POSIXct(character()),
+  co2.ppm.max = numeric(),
+  co2.ppm.min = numeric(),
+  co2.ppm.median = numeric(),
+  co2.ppm.mean = numeric(),
+  co2.ppm.sd = numeric(),
+  threshold.high.duration.MINUTES = numeric(),
+  threshold.middle.duration.MINUTES = numeric(),
+  timeslot = character()
+)
+
+for (ab in config$abbreviation){
+  
+  # look for each sample date in school frame separately and only consider prior 36 hours
+  for (s.date in filter(db_meta, abbreviation == ab)$updated_on){
+    timestamp.end <- as.POSIXct(s.date)
+    timestamp.start <- timestamp.end - hours(36)
+    
+    # get overall results
+    data.sampleEvent <- co2.dt.school %>%
+      filter(school == ab & date_time >= timestamp.start & date_time <= timestamp.end)
+
+    for (t.slot in timeslots){
+      if (t.slot != "overall"){
+        data.t.slot <- filter(data.sampleEvent, time == t.slot)
+      }
+      else {data.t.slot <- data.sampleEvent}
+
+      new_row <- tibble(
+        school = ab,
+        start_timestamp = timestamp.start,
+        end_timestamp = timestamp.end,
+        co2.ppm.max = ifelse(nrow(data.t.slot) > 0, round(max(data.t.slot$CO2.ppm., na.rm = TRUE), 3), NA),
+        co2.ppm.min = ifelse(nrow(data.t.slot) > 0, round(min(data.t.slot$CO2.ppm., na.rm = TRUE),3), NA),
+        co2.ppm.median = ifelse(nrow(data.t.slot) > 0, round(median(data.t.slot$CO2.ppm., na.rm = TRUE),3), NA),
+        co2.ppm.mean =ifelse(nrow(data.t.slot) > 0, round(mean(data.t.slot$CO2.ppm., na.rm = TRUE), 3), NA),
+        co2.ppm.sd = ifelse(nrow(data.t.slot) > 0, round(sd(data.t.slot$CO2.ppm., na.rm = TRUE),3), NA),
+        threshold.high.duration.MINUTES = round(get_duration_above_threshold(data.t.slot, co2.ppm.threshold.high),3),
+        threshold.middle.duration.MINUTES = round(get_duration_above_threshold(data.t.slot, co2.ppm.threshold.middle),3),
+        timeslot = t.slot
+      )
+
+      co2.36h.summary <- bind_rows(co2.36h.summary, new_row)
+      }
+    }
+}
+print(co2.36h.summary)
+```
+
+```{r}
+# get date.order.mod associated with week_number
+t <- pcr.data.mod %>% select(calendar_week, date.order, date.order.mod) %>% unique()
+
+
+# read out ww data
+ww.data <- read.csv(file.path(raw_data.dir, "respiratory_viruses_ww.csv"))
+
+ww.data.mod <-  full_join(t, ww.data %>% filter(Location == "WWTP"), by = c("calendar_week"), relationship = "many-to-many")
+  
+```
+
+

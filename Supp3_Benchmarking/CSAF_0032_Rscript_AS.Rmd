@@ -1,0 +1,708 @@
+---
+title: "Airfilter - Benchmarking testing"
+author: "Anna Schedl"
+date: '2023-06-02'
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE )
+                      #fig.width = 5)
+library(dplyr) 
+library(ggplot2)
+library(formattable)
+options(dplyr.summarise.inform = FALSE)
+```
+
+```{r, include=FALSE}
+source("functions.R", local =knitr::knit_global())
+```
+
+```{r data, echo = FALSE}
+# read out data file 
+data <- read.csv("data/data.csv", sep=";")
+data <- data[!apply(is.na(data) | data == "", 1, all),]
+data$LPM <- as.character(data$LPM)
+data$s_id <- paste(data$sample,"_",data$duplicate, sep="")
+data[is.na(data) | data=="Inf"] = NA
+
+# anonymisation of location
+data <- data %>%
+mutate(setup = case_when(
+        setup == "K15 Kitchen" ~ "Fieldsite 1 - Breakroom",
+        setup == "K15 Office" ~ "Fieldsite 1 - Office",
+        setup == "CeMM" ~ "Fieldsite 2 - Cafeteria",
+        TRUE ~ setup),
+    device = case_when(
+      device == "Innovaprep" ~ "Device 1",
+      device == "Thermo" ~ "Device 2",
+      TRUE ~ device)
+    )
+
+```
+
+# Overview {.tabset}
+
+## Summary
+
+lorem ipsum
+
+## Preliminary Testing
+
+### reference material testing
+
+## Hood setup
+
+### Experimental setup description {.tabset}
+
+Devices were positioned in a chemical Hood with no active airflow.
+
+The dimension of the Hood (Length: 0.80m, Wide: 0.90m, Depth: 0.23m, Volume: 165.6m\^3).
+
+PhiX174 aquired from HAI Wasserhygiene on 12.04.2023 (2*10^9 PFU/ml) and used as reference material
+
+| Dilution Step | Number of sprays    | Number of expected copies total (PFU) |
+|------------------|-------------------|-----------------------------------|
+| Dilution 1    | 1 spray (\~1.2ml)   | 120000                                |
+| Dilution 2    | 3 sprays (\~3.6ml)  | 360000                                |
+| Dilution 3    | 6 sprays (\~7.2ml)  | 720000                                |
+| Dilution 4    | 9 sprays (\~10.8ml) | 1080000                               |
+
+#### All Devices
+
+**Data Filter**
+
+```{r hood setup filter step}
+hood.PhiX <- data %>% filter(setup == "Hood" & dPCR_target == "PhiX174")
+```
+
+**Results**
+
+#####  {.tabset}
+
+###### Total numbers - Barplots
+
+```{r summary total numbers barplot, echo=FALSE}
+plot.bar.grid(data=hood.PhiX, x=s_id, y=copy_number_measured, legend=device, grid_by=dilution,
+              x_text="Samples", y_text="Numbers of total copies found", title="- Hood", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Recapture Rate - Barplots
+
+```{r summary recapture rate barplot, echo=FALSE}
+plot.bar.grid(data=hood.PhiX, x=s_id, y=recapture_rate, legend=device, grid_by=dilution,
+              x_text="Samples", y_text="Recapture Rate (in %)", title="- Hood", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Total numbers
+
+dataset only contains non failed samples
+
+```{r summary total numbers, echo=FALSE}
+source("functions.R", local =knitr::knit_global())
+plot.line.multipleDevices(data= data %>% filter(conc_measured  != 0.0), 
+                          x=dilution, y=copy_number_measured, grouped_by = device, errorbars="ci",
+                          x_text = "Dilution", y_text = "Numbers of total copies found", 
+                          title = "- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Recapture Rate
+
+
+
+```{r summary recapture rate, echo=FALSE}
+plot.line.multipleDevices(data=data %>% filter(conc_measured  != 0.0), 
+                          x=dilution, y=recapture_rate, grouped_by = device, errorbars="ci", 
+                          x_text = "Dilution", y_text = "Recapture Rate (in %)", 
+                          title = "- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+#####  {.unnumbered}
+
+**Notes**
+
+strange result from dilution step 2 & 3, due to sample label mix-up check Innovaprep results
+
+```{r label correction step, echo=FALSE}
+data.corr <- arrange(data, date, sample)
+data.corr[3, "sample"] = "AA00931"
+data.corr[4, "sample"] = "AA00931"
+data.corr[3, "dilution"] = "Dilution 2"
+data.corr[4, "dilution"] = "Dilution 2"
+
+data.corr[5, "sample"] = "AA00242"
+data.corr[6, "sample"] = "AA00242"
+data.corr[5, "dilution"] = "Dilution 3"
+data.corr[6, "dilution"] = "Dilution 3"
+```
+
+**Hood setup - corrected labels**
+
+**Data Filter**
+
+```{r hood setup filter step after correction }
+hood.PhiX.corr <- data.corr %>% filter(setup == "Hood" & dPCR_target == "PhiX174" & (LPM == 100 | LPM == 200)) 
+```
+
+**Results**
+
+#####  {.tabset}
+
+###### Recapture Rate - Barplots
+
+```{r summary recapture rate after correction barplot, echo=FALSE}
+plot.bar.grid(data=hood.PhiX.corr, x=s_id, y=recapture_rate, legend=device, grid_by=dilution,
+              x_text="Samples", y_text="Recapture Rate (in %)", title="- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Recapture Rate
+
+```{r summary recapture rate after corrected labels, echo=FALSE}
+plot.line.multipleDevices(data=hood.PhiX.corr, x=dilution, y=recapture_rate, grouped_by = device, errorbars="ci",
+                          x_text = "Dilution", y_text = "Recapture Rate (in %)", 
+                          title = "- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Total numbers - Barplots
+```{r summary total numbers after correction barplot, echo=FALSE}
+plot.bar.grid(data=hood.PhiX.corr, x=s_id, y=copy_number_measured, legend=device, grid_by=dilution,
+              x_text="Samples", y_text="Numbers of total copies found", title="- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Total numbers
+
+```{r summary total numbers after corrected labels, echo=FALSE}
+plot.line.multipleDevices(data=hood.PhiX.corr, x=dilution, y=copy_number_measured, grouped_by = device, errorbars="ci",
+                          x_text = "Dilution", y_text = "Numbers of total copies found", 
+                          title = "- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+#####  {.unnumbered}
+
+#### Innovaprep device
+
+Benchmarking protocol was put together to test different dilution of positive reference as well as different sampling times with identical dilutions. Time is limited to 30 days, which is the rental period for the rental device. Testing includes both standard tests in laboratory environment (Z1) as well as test conducted in a low traffic area (office at K15) and the a high traffic area (cafeteria at CeMM). For detailed plans, see Benchmarking spreadsheet shared.
+
+|     Producer                      |     Innovatech                 |
+|-----------------------------------|--------------------------------|
+|     Model                         |     Airprep Cub + Quiet Doc    |
+|     Flow rate used                |     50 LPM                     |
+|     Collection media              |     Electret filter            |
+|     Noise level                   |     15 dB                      |
+|     Price per unit + quiet doc    |     $2495 + $945               |
+
+
+
+**Data Filter**
+
+```{r Innovaprep hood setup filter step}
+hood.PhiX.innova <- data %>% filter(setup == "Hood" & device == "Device 1")
+```
+
+**Results**
+
+#####  {.tabset}
+
+###### Recapture Rate
+
+```{r innovaprep per dilution - recapture rate, echo=FALSE}
+plot.bar.singleDevice(data=hood.PhiX.innova, x=dilution, y=recapture_rate,
+                      x_text = "Dilution", y_text = "Recapture Rate (in %)", 
+                        title = "- Device 1 - Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Total numbers
+
+```{r innovaprep per dilution - total numbers, echo=FALSE}
+plot.bar.singleDevice(data=hood.PhiX.innova, x=dilution, y=copy_number_measured,
+                      x_text = "Dilution", y_text = "Numbers of total copies found", 
+                        title = "- Device 1 - Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+#####  {.unnumbered}
+
+here describe corrected labels
+
+**Discussion**
+
+strange result from dilution step 2 & 3, due to sample label mix-up
+
+```{r data view before correction, echo=FALSE}
+Innova.summary <- data %>%
+  filter(setup == "Hood" & device == "Device 1" & time == "1h" & LPM == "50", date < '2023-05-30')  %>%
+  arrange(dilution)
+
+formattable(Innova.summary[,c("sample", "device", "setup", "time", "LPM", "dilution", "copy_number_measured", "recapture_rate")], 
+             list(
+              area(col=6, row = 5)  ~ color_tile("lightpink", "lightpink"),
+              area(col=7, row = 5)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 5)  ~ color_tile("yellow", "yellow"),
+              
+              area(col=6, row = 6)  ~ color_tile("lightpink", "lightpink"),
+              area(col=7, row = 6)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 6)  ~ color_tile("yellow", "yellow"),
+              
+              area(col=6, row = 9)  ~ color_tile("lightpink", "lightpink"),
+              area(col=7, row = 9)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 9)  ~ color_tile("yellow", "yellow"),
+              
+              area(col=6, row = 10)  ~ color_tile("lightpink", "lightpink"),
+              area(col=7, row = 10)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 10)  ~ color_tile("yellow", "yellow")
+              ))
+```
+
+Redoing hood experiment Results only AF007
+
+#####  {.tabset}
+
+###### Recapture Rate
+
+```{r innovaprep per dilution recapture rate - AF007 only, echo=FALSE}
+plot.bar.singleDevice(data=data %>%filter(run_name=="AF007"), 
+                      x=dilution, y=recapture_rate,
+                      x_text = "Dilution", y_text = "Recapture Rate (in %)", 
+                      title = "- Device 1 - AF007- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Total numbers
+
+```{r innovaprep per dilution total numbers - AF007 only, echo=FALSE}
+plot.bar.singleDevice(data=data %>%filter(run_name=="AF007"), 
+                      x=dilution, y=copy_number_measured,
+                      x_text = "Dilution", y_text = "Numbers of total copies found", 
+                      title = "- Device 1 - AF007- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+#####  {.unnumbered}
+
+Dilution steps can be repeated
+
+**correction of Label**
+
+change label and redo
+
+```{r dataview after correction, echo = FALSE}
+Innova.corr.summary <- data.corr %>%
+  filter(setup == "Hood" & device == "Device 1" & time == "1h" & LPM == "50", date < '2023-05-30')  %>%
+  arrange(dilution)
+
+formattable(Innova.corr.summary[,c("sample", "device", "setup", "time", "LPM", "dilution", "copy_number_measured", "recapture_rate")], 
+             list(
+              area(col=6, row = 5)  ~ color_tile("lightblue", "lightblue"),
+              area(col=7, row = 5)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 5)  ~ color_tile("yellow", "yellow"),
+              
+              area(col=6, row = 6)  ~ color_tile("lightblue", "lightblue"),
+              area(col=7, row = 6)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 6)  ~ color_tile("yellow", "yellow"),
+              
+              area(col=6, row = 9)  ~ color_tile("lightblue", "lightblue"),
+              area(col=7, row = 9)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 9)  ~ color_tile("yellow", "yellow"),
+              
+              area(col=6, row = 10)  ~ color_tile("lightblue", "lightblue"),
+              area(col=7, row = 10)  ~ color_tile("yellow", "yellow"),
+              area(col=8, row = 10)  ~ color_tile("yellow", "yellow")
+              ))
+```
+
+**Data Filter**
+
+```{r Innovaprep hood setup filter step after correction}
+hood.PhiX.corr.innova <- data.corr %>% filter(setup == "Hood" & device == "Device 1")
+```
+
+#####  {.tabset}
+
+###### Recapture Rate
+
+```{r innovaprep per dilution after correction - recapture rate, echo=FALSE}
+plot.bar.singleDevice(data=hood.PhiX.corr.innova, 
+                      x=dilution, y=recapture_rate,
+                      x_text = "Dilution", y_text = "Recapture Rate (in %)", 
+                      title = "- Device 1 - Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Total numbers
+
+```{r innovaprep per dilution after correction - total numbers, echo=FALSE}
+plot.bar.singleDevice(data=hood.PhiX.corr.innova,
+                      x=dilution, y=copy_number_measured,
+                      x_text = "Dilution", y_text = "Numbers of total copies found", 
+                      title = "- Device 1 - AF007- Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+#####  {.unnumbered}
+
+##### LPM setting comparision {.tabset}
+
+summaries copies found innovaprep 100 vs 50
+
+```{r innovaprep LPM comparision filter step}
+hood.innova.corr <-  data.corr %>% filter(setup == "Hood" & device=="Device 1")
+```
+
+###### Recapture Rate
+
+summarise recapture_rate Innovaprep 100 vs 50
+
+```{r innovaprep LPM comparision with corrected labels recapture rate, echo=FALSE}
+plot.line.multipleDevices(data=hood.innova.corr, x=dilution, y=recapture_rate, grouped_by = LPM, errorbars = "ci",
+                          x_text = "Dilution", y_text = "Recapture Rate (in %)", 
+                          title = "Device 1 - Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+###### Total number
+
+```{r innovaprep LPM comparision with corrected labels total number, echo=FALSE}
+plot.line.multipleDevices(data=hood.innova.corr, x=dilution, y=copy_number_measured, grouped_by = LPM, errorbars = "ci",
+                          x_text = "Dilution", y_text = "Numbers of total copies found", 
+                          title = "Device 1 - Hood Setup", subtitle="(Reference Material: PhiX174)")
+```
+
+#####  {.unnumbered}
+
+###  {.unnumbered}
+
+## Field setup
+
+### CeMM vs K15 {.tabset}
+
+```{r field filter step}
+field.PhiX <- data %>% filter(setup != "Hood" & dPCR_target == "PhiX174") 
+```
+
+CeMM vs K15 - describe setup here
+
+#### Recapture rate
+
+```{r summary field samples with reference material recapture rate cafeteria vs breakroom, echo = FALSE}
+field.PhiX.recap.summary <- field.PhiX  %>%
+  group_by(device, setup) %>%
+  summarise(
+    ci = confint(lm(recapture_rate ~ 1, data), level=0.95),
+    sd = sd(recapture_rate),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.recap.summary, aes(x=device, y=recapture_rate, fill=device)) + 
+  geom_errorbar(aes(ymin = recapture_rate-sd, ymax=recapture_rate+sd), width = 0.4) +
+  geom_jitter(aes(x=device, y=recapture_rate, color=device), width=0.3, height=0, size = 2, data = field.PhiX) +
+  facet_grid(~setup) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Devices" ,
+    y = "Recapture Rate (in %)"
+    ) + theme_bw() 
+```
+
+#### Recapture rate - barplot
+
+```{r summary field samples with reference material recapture rate cafeteria vs breakroom - Barplots, echo = FALSE}
+field.PhiX.recap.summary.ci <- field.PhiX %>%
+  group_by(device, setup) %>%
+  summarise(
+    ci = confint(lm(recapture_rate ~ 1, data), level=0.95),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.recap.summary.ci, aes(x=device, y=recapture_rate, fill=device)) + 
+  geom_bar(stat="identity", position=position_dodge()) +
+  geom_errorbar(
+    aes(ymin = recapture_rate-ci[,1], ymax=recapture_rate+ci[,2]), width = 0.4) +
+  geom_jitter(aes(x=device, y=recapture_rate), width=0.3, height=0, size = 2, data = field.PhiX) +
+  facet_grid(~setup) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = element_blank(),
+    y = "Recapture Rate (in %)") +
+  theme_bw() + theme(legend.position = "none")
+```
+
+#### Total number
+
+```{r summary field samples with reference material total numbers cafeteria vs breakroom, echo = FALSE}
+field.PhiX.summary <- field.PhiX %>%
+  group_by(device, setup) %>%
+  summarise(
+    sd = sd(copy_number_measured),
+    copy_number_measured = mean(copy_number_measured)
+  )
+
+ggplot(field.PhiX.summary, aes(x=device, y=copy_number_measured, fill=device)) + 
+  geom_errorbar(
+    aes(ymin = copy_number_measured-sd, ymax=copy_number_measured+sd), width = 0.4) +
+  geom_jitter(aes(x=device, y=copy_number_measured, color=device), width=0.3, height=0, size = 2, data = field.PhiX) +
+  facet_grid(~setup) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = element_blank(),
+    y = "Copy numbers captured") +
+  theme_bw() 
+
+```
+
+```{r summary field samples with reference material total numbers cafeteria vs breakroom - Barplots, echo = FALSE}
+field.PhiX.recap.summary.ci <- field.PhiX %>%
+  group_by(device, setup) %>%
+  summarise(
+    ci = confint(lm(copy_number_measured ~ 1, data), level=0.95),
+    copy_number_measured = mean(copy_number_measured)
+  )
+
+ggplot(field.PhiX.recap.summary.ci, aes(x=device, y=copy_number_measured, fill=device)) + 
+  geom_bar(stat="identity", position=position_dodge()) +
+  geom_errorbar(
+    aes(ymin = copy_number_measured-ci[,1], ymax=copy_number_measured+ci[,2]), width = 0.4) +
+  geom_jitter(aes(x=device, y=copy_number_measured), width=0.3, height=0, size = 2, data = field.PhiX) +
+  facet_grid(~setup) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = element_blank(),
+    y = "Copy numbers captured") +
+  theme_bw() + theme(legend.position = "none")
+```
+
+###  {.unnumbered}
+
+### Cafetreia only {.tabset}
+
+only CeMM - numbers captured
+
+```{r summary field sample CeMM only filter step}
+field.PhiX.CeMM <- data %>% filter(setup == "Fieldsite 2 - Cafeteria" & dPCR_target == "PhiX174")  
+```
+
+#### Recapture rate
+
+```{r summary field cemm only recapture, echo = FALSE}
+field.PhiX.CeMM.total.summary <- field.PhiX.CeMM  %>%
+  group_by(device) %>%
+  summarise(
+    sd = sd(recapture_rate),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.CeMM.total.summary, aes(x=device, y=recapture_rate)) + 
+  geom_errorbar(
+    aes(ymin = recapture_rate-sd, ymax=recapture_rate+sd), width = 0.4) +
+  geom_jitter(aes(x=device, y=recapture_rate, color=device), 
+              width=0.3, height=0, size = 2, data = field.PhiX.CeMM) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Fieldsite 2 - Cafeteria",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Devices" ,
+    y = "Recapture Rate (in %)") +
+  theme_bw() 
+```
+
+#### Total numbers
+
+```{r summary field cemm only total numbers, echo = FALSE}
+field.PhiX.CeMM.total.summary <- field.PhiX.CeMM  %>%
+  group_by(device) %>%
+  summarise(
+    sd = sd(copy_number_measured),
+    copy_number_measured = mean(copy_number_measured)
+  )
+
+ggplot(field.PhiX.CeMM.total.summary, aes(x=device, y=copy_number_measured)) + 
+  geom_errorbar(aes(ymin = copy_number_measured-sd, ymax=copy_number_measured+sd), width = 0.4) +
+  geom_jitter(aes(x=device, y=copy_number_measured, color=device), width=0.3, height=0, size = 2, data = field.PhiX.CeMM) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Fieldsite 2 - Cafeteria",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Devices" ,
+    y = "Copy numbers captured") +
+  theme_bw() 
+```
+
+###  {.unnumbered}
+
+### K15 Breakroom only {.tabset}
+
+only CeMM - numbers captured
+
+```{r summary field sample k15 kitchen only filter step}
+field.PhiX.K15Kitchen <- data %>% filter(setup == "Fieldsite 1 - Breakroom" & dPCR_target == "PhiX174")  
+```
+
+#### Recapture rate
+
+```{r summary field k15 kitchen only recapture, echo = FALSE}
+field.PhiX.K15Kitchen.recap.summary <- field.PhiX.K15Kitchen   %>%
+  group_by(device) %>%
+  summarise(
+    sd = sd(recapture_rate),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.K15Kitchen.recap.summary, aes(x=device, y=recapture_rate)) + 
+  geom_errorbar(
+    aes(ymin = recapture_rate-sd, ymax=recapture_rate+sd), width = 0.4) +
+  geom_jitter(aes(x=device, y=recapture_rate, color=device), 
+              width=0.3, height=0, size = 2, data = field.PhiX.K15Kitchen ) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Fieldsite 1 - Breakroom",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Devices" ,
+    y = "Recapture Rate (in %)") +
+  theme_bw() 
+```
+
+#### Total numbers
+
+```{r summary field k15 kitchen only total numbers, echo = FALSE}
+field.PhiX.K15Kitchen.total.summary <- field.PhiX.K15Kitchen  %>%
+  group_by(device) %>%
+  summarise(
+    sd = sd(copy_number_measured),
+    copy_number_measured = mean(copy_number_measured)
+  )
+
+ggplot(field.PhiX.K15Kitchen.total.summary, aes(x=device, y=copy_number_measured)) + 
+  geom_errorbar(aes(ymin = copy_number_measured-sd, ymax=copy_number_measured+sd), width = 0.4) +
+  geom_jitter(aes(x=device, y=copy_number_measured, color=device), width=0.3, height=0, size = 2, data = field.PhiX.K15Kitchen) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Fieldsite 1 - Breakroom",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Devices" ,
+    y = "Copy numbers captured") +
+  theme_bw() 
+```
+
+###  {.unnumbered}
+
+### Innovaprep {.tabset}
+
+```{r summary field sample Innovaprep only filter step}
+field.PhiX.innova <- data %>% filter(setup != "Hood" & dPCR_target == "PhiX174" & device=="Device 1")
+```
+
+#### Recapture rate
+
+```{r summary field innovaprep only recapture, echo = FALSE}
+field.PhiX.innova.recap.summary <- field.PhiX.innova %>%
+  group_by(device, setup) %>%
+  summarise(
+    sd = sd(recapture_rate),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.innova.recap.summary, aes(x=setup, y=recapture_rate, fill=setup)) + 
+  geom_bar(stat="identity", position=position_dodge()) +
+  geom_errorbar(
+    aes(ymin = recapture_rate-sd, ymax=recapture_rate+sd), width = 0.4) +
+  geom_jitter(aes(x=setup, y=recapture_rate), width=0.3, height=0, size = 2, data = field.PhiX.innova) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test - Device 1",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Fieldsite" ,
+    y = "Recapture Rate (in %)") +
+  theme_bw() + theme(legend.position = "none")
+```
+
+#### Total number
+
+```{r summary field innovaprep only total, echo = FALSE}
+field.PhiX.innova.total.summary <- field.PhiX.innova %>%
+  group_by(device, setup) %>%
+  summarise(
+    sd = sd(recapture_rate),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.innova.total.summary, aes(x=setup, y=recapture_rate, fill=setup)) + 
+  geom_bar(stat="identity", position=position_dodge()) +
+  geom_errorbar(
+    aes(ymin = recapture_rate-sd, ymax=recapture_rate+sd), width = 0.4) +
+  geom_jitter(aes(x=setup, y=recapture_rate), width=0.3, height=0, size = 2, data = field.PhiX.innova) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test - Device 1",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Fieldsites" ,
+    y = "Recapture Rate (in %)") +
+  theme_bw() + theme(legend.position = "none")
+```
+
+###  {.unnumbered}
+
+### Thermo Fisher {.tabset}
+
+```{r summary field sample Thermo Fisher only filter step}
+field.PhiX.thermo <- data %>% filter(setup != "Hood" & dPCR_target == "PhiX174" & device=="Device 2")
+```
+
+#### Recapture rate
+
+```{r summary field Thermo Fisher only recapture, echo = FALSE}
+field.PhiX.thermo.recap.summary <- field.PhiX.thermo  %>%
+  group_by(device, setup) %>%
+  summarise(
+    sd = sd(recapture_rate),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.thermo.recap.summary, aes(x=setup, y=recapture_rate, fill=setup)) + 
+  geom_bar(stat="identity", position=position_dodge()) +
+  geom_errorbar(
+    aes(ymin = recapture_rate-sd, ymax=recapture_rate+sd), width = 0.4) +
+  geom_jitter(aes(x=setup, y=recapture_rate), width=0.3, height=0, size = 2, data = field.PhiX.thermo) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test - Device 2",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Fieldsites" ,
+    y = "Recapture Rate (in %)") +
+  theme_bw() + theme(legend.position = "none")
+```
+
+#### Total number
+
+```{r summary field Thermo Fisher only total, echo = FALSE}
+field.PhiX.thermo.total.summary <- field.PhiX.thermo %>%
+  group_by(device, setup) %>%
+  summarise(
+    sd = sd(recapture_rate),
+    recapture_rate = mean(recapture_rate)
+  )
+
+ggplot(field.PhiX.thermo.total.summary, aes(x=setup, y=recapture_rate, fill=setup)) + 
+  geom_bar(stat="identity", position=position_dodge()) +
+  geom_errorbar(
+    aes(ymin = recapture_rate-sd, ymax=recapture_rate+sd), width = 0.4) +
+  geom_jitter(aes(x=setup, y=recapture_rate), width=0.3, height=0, size = 2, data = field.PhiX.thermo) +
+  labs(
+    title = "Airsampler Collection Benchmarking  - Field Test - Device 2",
+    subtitle = "(Reference Material: PhiX174)",
+    caption = "Preliminary Data from Medical University of Vienna - HAI",
+    x = "Fieldsites" ,
+    y = "Recapture Rate (in %)") +
+  theme_bw() + theme(legend.position = "none")
+```
+
+###  {.unnumbered}
+
+
+## raw data
+
+```{r echo = FALSE}
+formattable(data)
+```
+
+#  {.unnumbered}
